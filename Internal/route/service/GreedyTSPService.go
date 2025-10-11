@@ -29,19 +29,7 @@ func NewGreedTSP(db *repository.DistanceCacheRepository, or *RouteService, hp *h
 
 var distanceCache = make(map[routeCacheModels.Address]map[routeCacheModels.Address]float64)
 
-func (r *GreedTSP) GreedyInitialSolution(addresses []routeCacheModels.Address, startingAddress routeCacheModels.Address, endAddress *routeCacheModels.Address) ([]routeCacheModels.Address, error) {
-	if endAddress != nil {
-		found := false
-		for _, addr := range addresses {
-			if addr == *endAddress {
-				found = true
-				break
-			}
-		}
-		if !found {
-			addresses = append(addresses, *endAddress)
-		}
-	}
+func (r *GreedTSP) GreedyInitialSolution(addresses []routeCacheModels.Address, startingAddress routeCacheModels.Address) ([]routeCacheModels.Address, error) {
 
 	// Populate distance cache in memory
 	err := r.precomputeDistanceCache(addresses)
@@ -56,36 +44,12 @@ func (r *GreedTSP) GreedyInitialSolution(addresses []routeCacheModels.Address, s
 	}
 	delete(unvisited, startingAddress)
 
-	// If endAddress is not provided, find the farthest one
-	var selectedEnd routeCacheModels.Address
-	if endAddress != nil {
-		selectedEnd = *endAddress
-	} else {
-		var maxDist float64 = -1
-		for addr := range unvisited {
-			dist, err := r.rp.GetDistanceCache(startingAddress, addr)
-			if err != nil {
-				continue // skip if distance cache not found
-			}
-			if dist.Distance > maxDist {
-				maxDist = dist.Distance
-				selectedEnd = addr
-			}
-		}
-		if maxDist < 0 {
-			return nil, fmt.Errorf("could not determine farthest address")
-		}
-	}
-
-	// Mark the farthest or end address as reserved (to visit last)
-	delete(unvisited, selectedEnd)
-
 	current := startingAddress
 	tour = append(tour, current)
 
 	// Visit all except the end address
 	for len(unvisited) > 0 {
-		nearest, err := r.findNearestTowardEnd(current, unvisited, selectedEnd)
+		nearest, err := r.findNearestTowardEnd(current, unvisited)
 		if err != nil {
 			return nil, err
 		}
@@ -95,15 +59,12 @@ func (r *GreedTSP) GreedyInitialSolution(addresses []routeCacheModels.Address, s
 	}
 
 	// Finally, go to the selected end address
-	tour = append(tour, selectedEnd)
-
 	return tour, nil
 }
 
 func (r *GreedTSP) findNearestTowardEnd(
 	current routeCacheModels.Address,
 	unvisited map[routeCacheModels.Address]struct{},
-	end routeCacheModels.Address,
 ) (routeCacheModels.Address, error) {
 	if len(unvisited) == 0 {
 		return routeCacheModels.Address{}, fmt.Errorf("no unvisited addresses")
