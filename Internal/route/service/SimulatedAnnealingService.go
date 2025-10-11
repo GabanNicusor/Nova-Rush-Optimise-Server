@@ -14,11 +14,11 @@ import (
 )
 
 type SimulateAnnealingService struct {
-	or *OpenRouteService
+	or *RouteService
 	rp *repository.DistanceCacheRepository
 }
 
-func NewSimulateAnnealingService(db *repository.DistanceCacheRepository, or *OpenRouteService) *SimulateAnnealingService {
+func NewSimulateAnnealingService(db *repository.DistanceCacheRepository, or *RouteService) *SimulateAnnealingService {
 
 	if db == nil {
 		log.Fatal().Msg("Provided BadgerDB instance is nil")
@@ -33,10 +33,10 @@ var (
 	InitialTemperature = 500.0
 	CoolingRate        = 0.995
 	MaxIterations      = 300.0
-	StagnationLimit    = 30
+	StagnationLimit    = 60
 )
 
-func (r *SimulateAnnealingService) RefineSolution(initialTour []routeCacheModels.Address) []routeCacheModels.Address {
+func (r *SimulateAnnealingService) SimulateAnnealing(initialTour []routeCacheModels.Address) []routeCacheModels.Address {
 	distanceMatrix := r.precomputeDistanceMatrix(initialTour)
 	temperature := InitialTemperature
 

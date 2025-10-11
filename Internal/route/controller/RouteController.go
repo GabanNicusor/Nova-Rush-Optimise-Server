@@ -10,10 +10,10 @@ import (
 type RouteController struct {
 	g *service.GreedTSP
 	s *service.SimulateAnnealingService
-	o *service.OpenRouteService
+	o *service.RouteService
 }
 
-func NewRouteController(g *service.GreedTSP, s *service.SimulateAnnealingService, o *service.OpenRouteService) *RouteController {
+func NewRouteController(g *service.GreedTSP, s *service.SimulateAnnealingService, o *service.RouteService) *RouteController {
 	return &RouteController{
 		g: g,
 		s: s,
@@ -27,7 +27,7 @@ func (tsp *RouteController) SolveTSPRoute(ctx *fiber.Ctx) error {
 	type Request struct {
 		Addresses       []routeCacheModels.Address `json:"addresses"`
 		StartingAddress routeCacheModels.Address   `json:"startingAddress"`
-		EndingAddress   routeCacheModels.Address   `json:"endingAddress"`
+		EndingAddress   *routeCacheModels.Address  `json:"endingAddress"`
 	}
 
 	var req Request
@@ -39,6 +39,7 @@ func (tsp *RouteController) SolveTSPRoute(ctx *fiber.Ctx) error {
 
 	allAddresses := req.Addresses
 	startingAddress := req.StartingAddress
+	endingAddress := req.EndingAddress
 
 	if len(allAddresses) == 0 {
 		return ctx.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -60,7 +61,7 @@ func (tsp *RouteController) SolveTSPRoute(ctx *fiber.Ctx) error {
 		})
 	}
 
-	route, err := tsp.solveTSP(allAddresses, startingAddress)
+	route, err := tsp.solveTSP(allAddresses, startingAddress, endingAddress)
 	if err != nil {
 		return ctx.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to compute TSP route: " + err.Error(),
@@ -72,12 +73,12 @@ func (tsp *RouteController) SolveTSPRoute(ctx *fiber.Ctx) error {
 	})
 }
 
-func (tsp *RouteController) solveTSP(allAddresses []routeCacheModels.Address, startingAddress routeCacheModels.Address) ([]routeCacheModels.Address, error) {
+func (tsp *RouteController) solveTSP(allAddresses []routeCacheModels.Address, startingAddress routeCacheModels.Address, endAddress *routeCacheModels.Address) ([]routeCacheModels.Address, error) {
 
 	// Step 1: Generate an initial solution using the Greedy Algorithm
 	if len(allAddresses) >= 3 {
-		initialSolution, _ := tsp.g.GetInitialSolution(allAddresses, startingAddress)
-		refinedSolution := tsp.s.RefineSolution(initialSolution)
+		initialSolution, _ := tsp.g.GreedyInitialSolution(allAddresses, startingAddress, endAddress)
+		refinedSolution := tsp.s.SimulateAnnealing(initialSolution)
 		return refinedSolution, nil
 	}
 	return allAddresses, nil

@@ -3,57 +3,137 @@ package service
 import (
 	"NovaRushOptimiseServer/Internal/distanceCache/entity"
 	"NovaRushOptimiseServer/Internal/distanceCache/repository"
+	"NovaRushOptimiseServer/Internal/route/helpers"
 	"NovaRushOptimiseServer/Internal/routeCacheModels"
 	"fmt"
+	"math"
 	"sync"
 
 	"github.com/rs/zerolog/log"
 )
 
 type GreedTSP struct {
-	or *OpenRouteService
+	or *RouteService
+	hp *helpers.HelperMethods
 	rp *repository.DistanceCacheRepository
 	mu sync.RWMutex
 }
 
-func NewGreedTSP(db *repository.DistanceCacheRepository, or *OpenRouteService) *GreedTSP {
+func NewGreedTSP(db *repository.DistanceCacheRepository, or *RouteService, hp *helpers.HelperMethods) *GreedTSP {
 	return &GreedTSP{
 		rp: db,
 		or: or,
+		hp: hp,
 	}
 }
 
 var distanceCache = make(map[routeCacheModels.Address]map[routeCacheModels.Address]float64)
 
-func (r *GreedTSP) GetInitialSolution(addresses []routeCacheModels.Address, startingAddress routeCacheModels.Address) ([]routeCacheModels.Address, error) {
+func (r *GreedTSP) GreedyInitialSolution(addresses []routeCacheModels.Address, startingAddress routeCacheModels.Address, endAddress *routeCacheModels.Address) ([]routeCacheModels.Address, error) {
+	if endAddress != nil {
+		found := false
+		for _, addr := range addresses {
+			if addr == *endAddress {
+				found = true
+				break
+			}
+		}
+		if !found {
+			addresses = append(addresses, *endAddress)
+		}
+	}
 
 	// Populate distance cache in memory
 	err := r.precomputeDistanceCache(addresses)
-
 	if err != nil {
 		return []routeCacheModels.Address{}, err
 	}
 
-	// Use a greedy TSP approach
 	var tour []routeCacheModels.Address
 	unvisited := make(map[routeCacheModels.Address]struct{})
-
 	for _, addr := range addresses {
 		unvisited[addr] = struct{}{}
 	}
 	delete(unvisited, startingAddress)
 
-	current := startingAddress
+	// If endAddress is not provided, find the farthest one
+	var selectedEnd routeCacheModels.Address
+	if endAddress != nil {
+		selectedEnd = *endAddress
+	} else {
+		var maxDist float64 = -1
+		for addr := range unvisited {
+			dist, err := r.rp.GetDistanceCache(startingAddress, addr)
+			if err != nil {
+				continue // skip if distance cache not found
+			}
+			if dist.Distance > maxDist {
+				maxDist = dist.Distance
+				selectedEnd = addr
+			}
+		}
+		if maxDist < 0 {
+			return nil, fmt.Errorf("could not determine farthest address")
+		}
+	}
 
+	// Mark the farthest or end address as reserved (to visit last)
+	delete(unvisited, selectedEnd)
+
+	current := startingAddress
 	tour = append(tour, current)
 
+	// Visit all except the end address
 	for len(unvisited) > 0 {
-		nearest, _ := r.findNearest(current, unvisited)
+		nearest, err := r.findNearestTowardEnd(current, unvisited, selectedEnd)
+		if err != nil {
+			return nil, err
+		}
 		tour = append(tour, nearest)
 		delete(unvisited, nearest)
 		current = nearest
 	}
+
+	// Finally, go to the selected end address
+	tour = append(tour, selectedEnd)
+
 	return tour, nil
+}
+
+func (r *GreedTSP) findNearestTowardEnd(
+	current routeCacheModels.Address,
+	unvisited map[routeCacheModels.Address]struct{},
+	end routeCacheModels.Address,
+) (routeCacheModels.Address, error) {
+	if len(unvisited) == 0 {
+		return routeCacheModels.Address{}, fmt.Errorf("no unvisited addresses")
+	}
+
+	var best routeCacheModels.Address
+	minScore := math.MaxFloat64
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	for addr := range unvisited {
+		distCur, err1 := r.rp.GetDistanceCache(current, addr)
+
+		if err1 != nil {
+			continue
+		}
+
+		// Weighted combination
+		score := distCur.Distance
+		if score < minScore {
+			minScore = score
+			best = addr
+		}
+	}
+
+	if minScore == math.MaxFloat64 {
+		return routeCacheModels.Address{}, fmt.Errorf("no valid distances")
+	}
+	return best, nil
 }
 
 func (r *GreedTSP) precomputeDistanceCache(addresses []routeCacheModels.Address) error {
@@ -83,13 +163,20 @@ func (r *GreedTSP) precomputeDistanceCache(addresses []routeCacheModels.Address)
 
 				dc, err := r.rp.GetDistanceCache(addresses[i], addresses[j])
 				if err != nil {
-					// Cache miss — store 0.0 distance
+					dist := r.hp.CalculateEuclideanDistance(addresses[i], addresses[j])
+					var addr []routeCacheModels.Address
+					addr = append(addr, addresses[i])
+					addr = append(addr, addresses[j])
+
 					cd := entity.DistanceCache{
 						FromAddress: addresses[i],
 						ToAddress:   addresses[j],
-						Distance:    0.0,
+						Distance:    dist,
 					}
-
+					errSavingEuclidean := r.rp.SaveDistanceCache(cd)
+					if errSavingEuclidean != nil {
+						continue
+					}
 					mu.Lock()
 					if distanceCache[cd.FromAddress] == nil {
 						distanceCache[cd.FromAddress] = make(map[routeCacheModels.Address]float64)
