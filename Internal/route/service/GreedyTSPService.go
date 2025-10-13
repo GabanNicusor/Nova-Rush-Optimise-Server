@@ -1,9 +1,7 @@
 package service
 
 import (
-	"NovaRushOptimiseServer/Internal/distanceCache/entity"
 	"NovaRushOptimiseServer/Internal/distanceCache/repository"
-	"NovaRushOptimiseServer/Internal/route/helpers"
 	"NovaRushOptimiseServer/Internal/routeCacheModels"
 	"fmt"
 	"math"
@@ -13,17 +11,17 @@ import (
 )
 
 type GreedTSP struct {
-	or *RouteService
-	hp *helpers.HelperMethods
-	rp *repository.DistanceCacheRepository
-	mu sync.RWMutex
+	or  *RouteService
+	ors *ORSService
+	rp  *repository.DistanceCacheRepository
+	mu  sync.RWMutex
 }
 
-func NewGreedTSP(db *repository.DistanceCacheRepository, or *RouteService, hp *helpers.HelperMethods) *GreedTSP {
+func NewGreedTSP(db *repository.DistanceCacheRepository, or *RouteService, ors *ORSService) *GreedTSP {
 	return &GreedTSP{
-		rp: db,
-		or: or,
-		hp: hp,
+		rp:  db,
+		or:  or,
+		ors: ors,
 	}
 }
 
@@ -106,6 +104,7 @@ func (r *GreedTSP) precomputeDistanceCache(addresses []routeCacheModels.Address)
 	size := len(addresses)
 	var wg sync.WaitGroup
 	var mu sync.Mutex // protect distanceCache from concurrent writes
+	var leftAddresses []routeCacheModels.Address
 
 	for i := 0; i < size; i++ {
 		wg.Add(1)
@@ -124,26 +123,8 @@ func (r *GreedTSP) precomputeDistanceCache(addresses []routeCacheModels.Address)
 
 				dc, err := r.rp.GetDistanceCache(addresses[i], addresses[j])
 				if err != nil {
-					dist := r.hp.CalculateEuclideanDistance(addresses[i], addresses[j])
-					var addr []routeCacheModels.Address
-					addr = append(addr, addresses[i])
-					addr = append(addr, addresses[j])
-
-					cd := entity.DistanceCache{
-						FromAddress: addresses[i],
-						ToAddress:   addresses[j],
-						Distance:    dist,
-					}
-					errSavingEuclidean := r.rp.SaveDistanceCache(cd)
-					if errSavingEuclidean != nil {
-						continue
-					}
-					mu.Lock()
-					if distanceCache[cd.FromAddress] == nil {
-						distanceCache[cd.FromAddress] = make(map[routeCacheModels.Address]float64)
-					}
-					distanceCache[cd.FromAddress][cd.ToAddress] = cd.Distance
-					mu.Unlock()
+					leftAddresses = append(leftAddresses, addresses[i])
+					leftAddresses = append(leftAddresses, addresses[j])
 					continue
 				}
 
@@ -155,6 +136,12 @@ func (r *GreedTSP) precomputeDistanceCache(addresses []routeCacheModels.Address)
 				mu.Unlock()
 			}
 		}(i)
+
+		if len(leftAddresses) > 0 {
+			if !r.or.processAndCacheDistances(leftAddresses) {
+				log.Error().Msg("failed to process and cache distances")
+			}
+		}
 	}
 
 	wg.Wait()

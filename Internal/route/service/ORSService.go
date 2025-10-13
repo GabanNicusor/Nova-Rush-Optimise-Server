@@ -2,7 +2,6 @@ package service
 
 import (
 	"NovaRushOptimiseServer/Internal/distanceCache/entity"
-	"NovaRushOptimiseServer/Internal/route/helpers"
 	"NovaRushOptimiseServer/Internal/routeCacheModels"
 	"bytes"
 	"encoding/json"
@@ -15,16 +14,15 @@ import (
 )
 
 var (
-	ApiKey = "5b3ce3597851110001cf6248c7e0fa71833e4efc9548c0d2cdc0f45d"
-	OrsUrl = "https://api.openrouteservice.org/v2/matrix/driving-car"
+	ApiKey       = "5b3ce3597851110001cf6248c7e0fa71833e4efc9548c0d2cdc0f45d"
+	OrsMatrixUrl = "https://api.openrouteservice.org/v2/matrix/driving-car"
+	OrsDistUrl   = "https://api.openrouteservice.org/v2/directions/driving-car"
 )
 
-type ORSService struct {
-	hp *helpers.HelperMethods
-}
+type ORSService struct{}
 
-func NewORSService(hp *helpers.HelperMethods) *ORSService {
-	return &ORSService{hp: hp}
+func NewORSService() *ORSService {
+	return &ORSService{}
 }
 
 func (ors *ORSService) GetDistancesForBatch(startBatch, endBatch []routeCacheModels.Address) ([]entity.DistanceCache, error) {
@@ -39,7 +37,7 @@ func (ors *ORSService) GetDistancesForBatch(startBatch, endBatch []routeCacheMod
 	}
 
 	// Set up HTTP request
-	req, err := http.NewRequest("POST", OrsUrl, bytes.NewBuffer([]byte(requestBody)))
+	req, err := http.NewRequest("POST", OrsMatrixUrl, bytes.NewBuffer([]byte(requestBody)))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -129,6 +127,88 @@ func (ors *ORSService) createRequestBody(startBatch []routeCacheModels.Address) 
 		Locations: locations,
 		Metrics:   []string{"distance"},
 		Units:     "km",
+	}
+
+	data, err := json.Marshal(body)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal request body: %w", err)
+	}
+	return string(data), nil
+}
+
+type ORSResponse struct {
+	Routes []struct {
+		Summary struct {
+			Distance float64 `json:"distance"` // meters
+			Duration float64 `json:"duration"` // seconds
+		} `json:"summary"`
+	} `json:"routes"`
+}
+
+func (ors *ORSService) GetDistanceBetweenTwoAddresses(from, to routeCacheModels.Address) (entity.DistanceCache, error) {
+	body := map[string]interface{}{
+		"coordinates": [][]float64{
+			{from.Longitude, from.Latitude},
+			{to.Longitude, to.Latitude},
+		},
+	}
+
+	data, _ := json.Marshal(body)
+	req, err := http.NewRequest("POST", OrsDistUrl, bytes.NewBuffer(data))
+	if err != nil {
+		return entity.DistanceCache{}, err
+	}
+
+	req.Header.Set("Authorization", ApiKey)
+	req.Header.Set("Content-Type", "application/json")
+
+	client := &http.Client{}
+	resp, err := client.Do(req)
+	if err != nil {
+		return entity.DistanceCache{}, err
+	}
+	defer func(Body io.ReadCloser) {
+		err := Body.Close()
+		if err != nil {
+			log.Error().Err(err).Msg("failed to close response body")
+		}
+	}(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return entity.DistanceCache{}, fmt.Errorf("ORS API error %d: %s", resp.StatusCode, string(b))
+	}
+
+	var orsResp ORSResponse
+	if err := json.NewDecoder(resp.Body).Decode(&orsResp); err != nil {
+		return entity.DistanceCache{}, err
+	}
+
+	if len(orsResp.Routes) == 0 {
+		return entity.DistanceCache{}, fmt.Errorf("no routes found")
+	}
+
+	return entity.DistanceCache{
+		FromAddress: from,
+		ToAddress:   to,
+		Distance:    orsResp.Routes[0].Summary.Distance, // meters
+	}, nil
+}
+
+func (ors *ORSService) createRequestBodyTwoAddresses(from, to routeCacheModels.Address) (string, error) {
+	type RequestBody struct {
+		Locations [][]float64 `json:"locations"`
+		Metrics   []string    `json:"metrics"`
+		Units     string      `json:"units"`
+	}
+
+	body := RequestBody{
+		Locations: [][]float64{
+			{from.Longitude, from.Latitude}, // [lon, lat]
+			{to.Longitude, to.Latitude},
+		},
+		Metrics: []string{"distance"},
+		Units:   "km", // meters — correct unit
 	}
 
 	data, err := json.Marshal(body)

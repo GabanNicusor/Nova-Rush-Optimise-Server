@@ -117,3 +117,66 @@ func (hm *HelperMethods) CalculateEuclideanDistance(a, b routeCacheModels.Addres
 	// Round to 2 decimal places
 	return math.Round(dist*100) / 100
 }
+
+func (hm *HelperMethods) CalculateAddressPercentBetweenRoutes(baseRoute, newRoute []routeCacheModels.Address) int {
+
+	m := make(map[routeCacheModels.Address]bool)
+
+	for _, item := range baseRoute {
+		m[item] = true
+	}
+
+	addressFound := 0
+	for _, item := range newRoute {
+		if m[item] {
+			addressFound++
+		}
+	}
+
+	return addressFound
+}
+
+func (hm *HelperMethods) RemoveDuplicatesFromNewRoute(baseRoute, newRoute []routeCacheModels.Address) []routeCacheModels.Address {
+
+	// Use a map to track seen addresses
+	seen := make(map[routeCacheModels.Address]bool)
+
+	// Start with all addresses from baseRoute
+	for _, addr := range baseRoute {
+		seen[addr] = true
+	}
+
+	// Build the final route, starting with baseRoute
+	finalRoute := append([]routeCacheModels.Address{}, baseRoute...)
+
+	// Add only newRoute addresses that are not already seen
+	for _, addr := range newRoute {
+		if !seen[addr] {
+			finalRoute = append(finalRoute, addr)
+			seen[addr] = true
+		}
+	}
+
+	return finalRoute
+}
+
+func (hm *HelperMethods) OrganiseStopsByDistance(stops []map[routeCacheModels.Address]float64) []routeCacheModels.Address {
+	var newStops []routeCacheModels.Address
+
+	for _, addrMap := range stops {
+		var closestAddress routeCacheModels.Address
+		smallestDistance := math.MaxFloat64 // start with largest possible float
+
+		for address, distance := range addrMap {
+			if distance < smallestDistance {
+				smallestDistance = distance
+				closestAddress = address
+			}
+		}
+
+		// Append the closest address from this map
+		newStops = append(newStops, closestAddress)
+	}
+
+	return newStops
+}

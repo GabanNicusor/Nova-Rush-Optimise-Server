@@ -19,9 +19,9 @@ func NewApp(db *db.DB) *App {
 
 	// --- Service layer ---
 	helperMethod := helpers.NewHelperMethods(distanceRepo)
-	ors := service.NewORSService(helperMethod)
+	ors := service.NewORSService()
 	openRoute := service.NewRouteService(distanceRepo, ors, helperMethod)
-	greedyTSP := service.NewGreedTSP(distanceRepo, openRoute, helperMethod)
+	greedyTSP := service.NewGreedTSP(distanceRepo, openRoute, ors)
 	simAnnealing := service.NewSimulateAnnealingService(distanceRepo, openRoute)
 
 	// --- Controller layer ---
