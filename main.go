@@ -89,8 +89,10 @@ func main() {
 		return c.Next()
 	})
 
-	api := appCfg.Group("/tsp")
-	api.Post("/solve", appCtx.RouteController.SolveTSPRoute)
+	api := appCfg.Group("/route")
+	api.Post("/default", appCtx.RouteController.SolveSTPRoute)
+
+	api.Post("/custom", appCtx.RouteController.SolveRouteByUserPreference)
 
 	// Delegate other routes to server package
 	server.SetupRoutes(appCfg)

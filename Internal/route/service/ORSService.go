@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"sync"
 
@@ -188,10 +189,12 @@ func (ors *ORSService) GetDistanceBetweenTwoAddresses(from, to routeCacheModels.
 		return entity.DistanceCache{}, fmt.Errorf("no routes found")
 	}
 
+	distanceKm := math.Round(orsResp.Routes[0].Summary.Distance/1000*100) / 100
+
 	return entity.DistanceCache{
 		FromAddress: from,
 		ToAddress:   to,
-		Distance:    orsResp.Routes[0].Summary.Distance, // meters
+		Distance:    distanceKm, // meters
 	}, nil
 }
 

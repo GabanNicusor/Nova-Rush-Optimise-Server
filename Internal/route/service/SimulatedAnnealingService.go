@@ -30,10 +30,10 @@ func NewSimulateAnnealingService(db *repository.DistanceCacheRepository, or *Rou
 }
 
 var (
-	InitialTemperature = 500.0
+	InitialTemperature = 300.0
 	CoolingRate        = 0.995
 	MaxIterations      = 300.0
-	StagnationLimit    = 60
+	StagnationLimit    = 30
 )
 
 func (r *SimulateAnnealingService) SimulateAnnealing(initialTour []routeCacheModels.Address) []routeCacheModels.Address {

@@ -6,6 +6,7 @@ import (
 	"NovaRushOptimiseServer/Internal/routeCacheModels"
 	"fmt"
 	"math"
+	"sort"
 
 	"github.com/rs/zerolog/log"
 )
@@ -137,46 +138,34 @@ func (hm *HelperMethods) CalculateAddressPercentBetweenRoutes(baseRoute, newRout
 }
 
 func (hm *HelperMethods) RemoveDuplicatesFromNewRoute(baseRoute, newRoute []routeCacheModels.Address) []routeCacheModels.Address {
-
-	// Use a map to track seen addresses
+	// Mark all baseRoute addresses as "to be excluded"
 	seen := make(map[routeCacheModels.Address]bool)
-
-	// Start with all addresses from baseRoute
 	for _, addr := range baseRoute {
 		seen[addr] = true
 	}
 
-	// Build the final route, starting with baseRoute
-	finalRoute := append([]routeCacheModels.Address{}, baseRoute...)
-
-	// Add only newRoute addresses that are not already seen
+	// Keep only addresses from newRoute that are not in baseRoute
+	var filtered []routeCacheModels.Address
 	for _, addr := range newRoute {
 		if !seen[addr] {
-			finalRoute = append(finalRoute, addr)
-			seen[addr] = true
+			filtered = append(filtered, addr)
 		}
 	}
 
-	return finalRoute
+	return filtered
 }
 
-func (hm *HelperMethods) OrganiseStopsByDistance(stops []map[routeCacheModels.Address]float64) []routeCacheModels.Address {
-	var newStops []routeCacheModels.Address
+func (hm *HelperMethods) OrganiseStopsByDistance(stops []routeCacheModels.RatioResult) []routeCacheModels.Address {
+	// Sort stops by Ratio ascending
+	sort.Slice(stops, func(i, j int) bool {
+		return stops[i].Ratio < stops[j].Ratio
+	})
 
-	for _, addrMap := range stops {
-		var closestAddress routeCacheModels.Address
-		smallestDistance := math.MaxFloat64 // start with largest possible float
-
-		for address, distance := range addrMap {
-			if distance < smallestDistance {
-				smallestDistance = distance
-				closestAddress = address
-			}
-		}
-
-		// Append the closest address from this map
-		newStops = append(newStops, closestAddress)
+	// Extract addresses
+	result := make([]routeCacheModels.Address, len(stops))
+	for i, r := range stops {
+		result[i] = r.Address
 	}
 
-	return newStops
+	return result
 }

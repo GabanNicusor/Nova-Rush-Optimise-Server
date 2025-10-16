@@ -1,9 +1,13 @@
 package service
 
 import (
+	"NovaRushOptimiseServer/Internal/distanceCache/entity"
 	"NovaRushOptimiseServer/Internal/distanceCache/repository"
 	"NovaRushOptimiseServer/Internal/route/helpers"
 	"NovaRushOptimiseServer/Internal/routeCacheModels"
+	"fmt"
+	"math"
+	"sort"
 
 	"github.com/rs/zerolog/log"
 )
@@ -14,101 +18,141 @@ type OptimiseByUserPreference struct {
 	hm  *helpers.HelperMethods
 }
 
-func (oup *OptimiseByUserPreference) OptimiseRouteByUserPreference(baseRoute, newRoute []routeCacheModels.Address) []routeCacheModels.Address {
-	routeWithoutBaseRouteAddresses := oup.hm.RemoveDuplicatesFromNewRoute(baseRoute, newRoute)
-	return oup.optimise(baseRoute, routeWithoutBaseRouteAddresses)
+func NewOptimiseByUserPreference(rp *repository.DistanceCacheRepository, ors *ORSService, hm *helpers.HelperMethods) *OptimiseByUserPreference {
+	return &OptimiseByUserPreference{
+		rp:  rp,
+		ors: ors,
+		hm:  hm,
+	}
 }
 
-func (oup *OptimiseByUserPreference) optimise(baseRoute, newRoute []routeCacheModels.Address) []routeCacheModels.Address {
-	var finalRoute []routeCacheModels.Address
+// ---------------------------- PUBLIC ----------------------------
+
+func (oup *OptimiseByUserPreference) OptimiseRouteByUserPreference(baseRoute, newRoute []routeCacheModels.Address) []routeCacheModels.Address {
+	// Always copy slices — never mutate user data
+	baseCopy := append([]routeCacheModels.Address{}, baseRoute...)
+	newCopy := append([]routeCacheModels.Address{}, newRoute...)
+
+	// Remove exact duplicates within newRoute
+	cleanNew := oup.hm.RemoveDuplicates(newCopy)
+
+	// Filter out baseRoute addresses from newRoute (by coordinates, tolerant to float rounding)
+	cleanNew = oup.hm.RemoveDuplicatesFromNewRoute(baseCopy, cleanNew)
+	return oup.optimiseStrict(baseCopy, cleanNew)
+}
+
+// Optimises but NEVER changes baseRoute order
+func (oup *OptimiseByUserPreference) optimiseStrict(baseRoute, newRoute []routeCacheModels.Address) []routeCacheModels.Address {
+	finalRoute := make([]routeCacheModels.Address, 0, len(baseRoute)+len(newRoute))
+	inserted := make(map[string]bool) // use string key for float-safe comparisons
+
+	toKey := func(a routeCacheModels.Address) string {
+		return fmt.Sprintf("%.6f,%.6f", a.Latitude, a.Longitude)
+	}
+
+	for _, a := range baseRoute {
+		inserted[toKey(a)] = true
+	}
 
 	for i := 0; i < len(baseRoute); i++ {
-		finalRoute = append(finalRoute, baseRoute[i])
-		var nearAnchorAddresses []map[routeCacheModels.Address]float64
+		current := baseRoute[i]
+		finalRoute = append(finalRoute, current)
+		finalRoute = append(finalRoute)
+		if i+1 >= len(baseRoute) {
+			break
+		}
 
-		for j := 0; j < len(newRoute); j++ {
-			var nextBase routeCacheModels.Address
-			if i+1 < len(baseRoute) {
-				nextBase = baseRoute[i+1]
-			} else {
-				break
-			}
+		next := baseRoute[i+1]
+		var inBetween []routeCacheModels.RatioResult
 
-			ratio, err := oup.calculateAnchorDistance(baseRoute[i], newRoute[j], nextBase)
-			if err != nil {
-				log.Error().Err(err).Msg("CalculateAnchorDistance")
+		for _, stop := range newRoute {
+			if inserted[toKey(stop)] {
 				continue
 			}
 
-			if ratio[newRoute[j]] <= 2 {
-				newAnchor := map[routeCacheModels.Address]float64{
-					newRoute[j]: ratio[newRoute[j]],
+			ratioRes, err := oup.calculateAnchorDistance(current, stop, next)
+			if err != nil {
+				continue
+			}
+
+			if ratioRes.Ratio < 2.0 {
+				inBetween = append(inBetween, ratioRes)
+			}
+
+			for j, addr := range newRoute {
+				if addr == stop {
+					newRoute = append(newRoute[:j], newRoute[j+1:]...)
+					break
 				}
-				nearAnchorAddresses = append(nearAnchorAddresses, newAnchor)
 			}
+
 		}
 
-		// Remove inserted addresses from newRoute
-		for _, addrMap := range nearAnchorAddresses {
-			for address := range addrMap {
-				newRoute = removeAddress(newRoute, address)
-			}
-		}
+		// Sort in-between stops by ratio ascending
+		sort.Slice(inBetween, func(i, j int) bool {
+			return inBetween[i].Ratio < inBetween[j].Ratio
+		})
 
-		// Organize nearest stops and append
-		organisedStops := oup.hm.OrganiseStopsByDistance(nearAnchorAddresses)
-		finalRoute = append(finalRoute, organisedStops...)
-		if len(newRoute) > 0 {
-			return oup.optimise(finalRoute, newRoute)
+		for _, r := range inBetween {
+			finalRoute = append(finalRoute, r.Address)
+			inserted[toKey(r.Address)] = true
 		}
 	}
-
+	log.Info().Int("exit", len(finalRoute)).Msg("Exit")
 	return finalRoute
 }
 
-// ----------------------------HELPERS METHODS---------------------------
-func removeAddress(slice []routeCacheModels.Address, addr routeCacheModels.Address) []routeCacheModels.Address {
-	var newSlice []routeCacheModels.Address
-	for _, a := range slice {
-		if a != addr {
-			newSlice = append(newSlice, a)
+// ---------------------------- HELPER METHODS ----------------------------
+
+// calculateAnchorDistance computes (distanceA + distanceB) / distanceBetweenAnchors
+// rounded to 2 decimals, returns RatioResult
+func (oup *OptimiseByUserPreference) calculateAnchorDistance(anchorA, newStop, anchorB routeCacheModels.Address) (routeCacheModels.RatioResult, error) {
+	const kmToMeters = 1000.0
+
+	// Distance between anchors
+	distAB, err := oup.rp.GetDistanceCache(anchorA, anchorB)
+	if err != nil {
+		distAB, err = oup.fetchAndSaveDistance(anchorA, anchorB)
+		if err != nil {
+			return routeCacheModels.RatioResult{}, err
 		}
 	}
-	return newSlice
+
+	// Distance from anchorA -> newStop
+	distAStop, err := oup.rp.GetDistanceCache(anchorA, newStop)
+	if err != nil {
+		distAStop, err = oup.fetchAndSaveDistance(anchorA, newStop)
+		if err != nil {
+			return routeCacheModels.RatioResult{}, err
+		}
+	}
+
+	// Distance from newStop -> anchorB
+	distStopB, err := oup.rp.GetDistanceCache(newStop, anchorB)
+	if err != nil {
+		distStopB, err = oup.fetchAndSaveDistance(newStop, anchorB)
+		if err != nil {
+			return routeCacheModels.RatioResult{}, err
+		}
+	}
+
+	ratio := (distAStop.Distance*kmToMeters + distStopB.Distance*kmToMeters) / distAB.Distance * kmToMeters
+	ratio = math.Round(ratio*100) / 100
+
+	return routeCacheModels.RatioResult{
+		Address: newStop,
+		Ratio:   ratio,
+	}, nil
 }
 
-func (oup *OptimiseByUserPreference) calculateAnchorDistance(anchorA, newStop, anchorB routeCacheModels.Address) (map[routeCacheModels.Address]float64, error) {
-	distBetweenAnchors, err1 := oup.rp.GetDistanceCache(anchorA, anchorB)
-	response := make(map[routeCacheModels.Address]float64)
-
-	if err1 != nil {
-		distGet, errGetDistance := oup.ors.GetDistanceBetweenTwoAddresses(anchorB, anchorA)
-		if errGetDistance != nil {
-			return nil, errGetDistance
-		}
-		distBetweenAnchors = distGet
-		return nil, err1
+// fetchAndSaveDistance calls ORS if not cached, then saves it
+func (oup *OptimiseByUserPreference) fetchAndSaveDistance(from, to routeCacheModels.Address) (entity.DistanceCache, error) {
+	dist, err := oup.ors.GetDistanceBetweenTwoAddresses(from, to)
+	if err != nil {
+		return entity.DistanceCache{}, err
 	}
-
-	a, err2 := oup.rp.GetDistanceCache(anchorA, newStop)
-	if err2 != nil {
-		secA, errGet1 := oup.ors.GetDistanceBetweenTwoAddresses(anchorA, newStop)
-		if errGet1 != nil {
-			return nil, errGet1
-		}
-		a = secA
+	if err := oup.rp.SaveDistanceCache(dist); err != nil {
+		log.Printf("Error saving distance cache: %v\n", err)
 	}
-
-	b, err3 := oup.rp.GetDistanceCache(newStop, anchorB)
-	if err3 != nil {
-		secB, errGet2 := oup.ors.GetDistanceBetweenTwoAddresses(newStop, anchorB)
-		if errGet2 != nil {
-			return nil, errGet2
-		}
-		b = secB
-	}
-
-	ratio := a.Distance + b.Distance/distBetweenAnchors.Distance
-	response[newStop] = ratio
-	return response, nil
+	return dist, nil
 }
