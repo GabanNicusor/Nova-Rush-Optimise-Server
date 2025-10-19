@@ -4,6 +4,7 @@
     <inspection_tool class="GoDfaErrorMayBeNotNil" enabled="true" level="WARNING" enabled_by_default="true">
       <methods>
         <method importPath="NovaRushOptimiseServer/Internal/distanceCache/repository" receiver="*DistanceCacheRepository" name="GetDistanceCache" />
+        <method importPath="NovaRushOptimiseServer/Internal/route/service" receiver="*OptimiseByUserPreference" name="fetchAndSaveDistance" />
       </methods>
     </inspection_tool>
   </profile>

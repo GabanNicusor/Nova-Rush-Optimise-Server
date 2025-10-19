@@ -20,8 +20,8 @@ func NewApp(db *db.DB) *App {
 	// --- Service layer ---
 	helperMethod := helpers.NewHelperMethods(distanceRepo)
 	ors := service.NewORSService()
-	userPreference := service.NewOptimiseByUserPreference(distanceRepo, ors, helperMethod)
 	openRoute := service.NewRouteService(distanceRepo, ors, helperMethod)
+	userPreference := service.NewOptimiseByUserPreference(distanceRepo, openRoute, helperMethod, ors)
 	greedyTSP := service.NewGreedTSP(distanceRepo, openRoute, ors)
 	simAnnealing := service.NewSimulateAnnealingService(distanceRepo, openRoute)
 

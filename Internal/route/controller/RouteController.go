@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"NovaRushOptimiseServer/Internal/enums"
 	"NovaRushOptimiseServer/Internal/route/service"
 	"NovaRushOptimiseServer/Internal/routeCacheModels"
 
@@ -77,6 +78,7 @@ func (tsp *RouteController) SolveRouteByUserPreference(ctx *fiber.Ctx) error {
 	type Request struct {
 		BaseAddresses []routeCacheModels.Address `json:"base_addresses"`
 		NewRoute      []routeCacheModels.Address `json:"new_route"`
+		OptimiseType  enums.OptimiseType         `json:"optimise_type"`
 	}
 	var req Request
 	if err := ctx.BodyParser(&req); err != nil {
@@ -87,6 +89,7 @@ func (tsp *RouteController) SolveRouteByUserPreference(ctx *fiber.Ctx) error {
 
 	baseAddresses := req.BaseAddresses
 	newRoute := req.NewRoute
+	optimiseType := req.OptimiseType
 
 	if len(baseAddresses) == 0 {
 		return ctx.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -94,7 +97,7 @@ func (tsp *RouteController) SolveRouteByUserPreference(ctx *fiber.Ctx) error {
 		})
 	}
 
-	route, err := tsp.solveByPreference(baseAddresses, newRoute)
+	route, err := tsp.solveByPreference(optimiseType, baseAddresses, newRoute)
 	if err != nil {
 		return ctx.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to optimise route by user preference: " + err.Error(),
@@ -117,7 +120,7 @@ func (tsp *RouteController) solveTSP(allAddresses []routeCacheModels.Address, st
 	return allAddresses, nil
 }
 
-func (tsp *RouteController) solveByPreference(baseAddresses, newRoute []routeCacheModels.Address) ([]routeCacheModels.Address, error) {
+func (tsp *RouteController) solveByPreference(optimiseType enums.OptimiseType, baseAddresses, newRoute []routeCacheModels.Address) ([]routeCacheModels.Address, error) {
 
-	return tsp.oup.OptimiseRouteByUserPreference(baseAddresses, newRoute), nil
+	return tsp.oup.OptimiseRouteByUserPreference(optimiseType, baseAddresses, newRoute), nil
 }

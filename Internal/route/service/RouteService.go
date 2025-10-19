@@ -32,7 +32,7 @@ func NewRouteService(db *repository.DistanceCacheRepository, ors *ORSService, hp
 	}
 }
 
-func (r *RouteService) processAndCacheDistances(addressList []routeCacheModels.Address) bool {
+func (r *RouteService) processAndCacheDistances(addressList []routeCacheModels.Address) ([]entity.DistanceCache, error) {
 	// Create a list of unique coordinates from the Address objects
 	//Tested
 	uniqueAddresses := r.hp.RemoveDuplicates(addressList)
@@ -40,72 +40,78 @@ func (r *RouteService) processAndCacheDistances(addressList []routeCacheModels.A
 	//Tested
 	startBatches := r.hp.CreateOptimizedBatches(uniqueAddresses)
 
-	err := r.processBatches(startBatches)
+	allDistCache, err := r.processBatches(startBatches)
 
 	if err != nil {
-		return false
+		return nil, err
 	}
-	return true
+
+	return allDistCache, nil
 }
 
-func (r *RouteService) processBatches(startBatches [][]routeCacheModels.Address) error {
-	var wg sync.WaitGroup
-	var newBatches [][]routeCacheModels.Address
-	var errChan = make(chan error, len(startBatches))
-	mu := sync.Mutex{} // For thread-safe appending to newBatches
+func (r *RouteService) processBatches(startBatches [][]routeCacheModels.Address) ([]entity.DistanceCache, error) {
+	var allAddressCacheDistances []entity.DistanceCache
+	currentBatches := startBatches
 
-	for i, batch := range startBatches {
-		// Adjust condition based on actual maxResponse constraint
-		if len(batch) > 0 && len(batch) <= 48 { // Example: Limit batch size to 50
-			wg.Add(1)
-			go func(index int, startBatch []routeCacheModels.Address) {
-				defer wg.Done()
+	for {
+		var wg sync.WaitGroup
+		var newBatches [][]routeCacheModels.Address
+		var errChan = make(chan error, len(currentBatches))
+		mu := sync.Mutex{} // For thread-safe appending
 
-				unsavedAddresses := r.hp.FindUnsavedDistances(startBatch)
-				if len(unsavedAddresses) > 48 {
-					mu.Lock()
-					newBatches = append(newBatches, unsavedAddresses[:48])
-					mu.Unlock()
-				}
+		for i, batch := range currentBatches {
+			if len(batch) > 0 && len(batch) <= 50 {
+				wg.Add(1)
+				go func(index int, startBatch []routeCacheModels.Address) {
+					defer wg.Done()
 
-				if len(unsavedAddresses) > 0 && len(unsavedAddresses) <= 48 {
-					distances, err := r.ors.GetDistancesForBatch(unsavedAddresses, unsavedAddresses)
-					if err != nil {
-						log.Error().Int("batch_index", index).Err(err).Msg("Error fetching distances")
-						errChan <- err
-						return
+					unsavedAddresses := r.hp.FindUnsavedDistances(startBatch)
+
+					if len(unsavedAddresses) > 0 {
+						mu.Lock()
+						newBatches = append(newBatches, unsavedAddresses)
+						mu.Unlock()
+
+						distances, err := r.ors.GetDistancesForBatch(unsavedAddresses, unsavedAddresses)
+						if err != nil {
+							log.Error().Int("batch_index", index).Err(err).Msg("Error fetching distances")
+							errChan <- err
+							return
+						}
+						mu.Lock()
+						allAddressCacheDistances = append(allAddressCacheDistances, distances...)
+						if err := r.cacheDistances(distances); err != nil {
+							log.Error().Int("batch_index", index).Err(err).Msg("Error caching distances")
+							errChan <- err
+							return
+						}
+						mu.Unlock()
 					}
-					mu.Lock()
-					if err := r.cacheDistances(distances); err != nil {
-						log.Error().Int("batch_index", index).Err(err).Msg("Error caching distances")
-						errChan <- err
-						return
-					}
-					mu.Unlock()
-				}
-			}(i, batch)
+				}(i, batch)
+			}
 		}
+
+		wg.Wait()
+		close(errChan)
+
+		// Collect and return errors
+		var allErrors []error
+		for err := range errChan {
+			allErrors = append(allErrors, err)
+		}
+		if len(allErrors) > 0 {
+			return nil, fmt.Errorf("encountered %d errors: %v", len(allErrors), allErrors)
+		}
+
+		// Check if there are new batches to process
+		if len(newBatches) == 0 {
+			break
+		}
+
+		currentBatches = newBatches
 	}
 
-	wg.Wait()
-	close(errChan)
-
-	// Collect and return errors
-	var allErrors []error
-	for err := range errChan {
-		allErrors = append(allErrors, err)
-	}
-	if len(allErrors) > 0 {
-		return fmt.Errorf("encountered %d errors: %v", len(allErrors), allErrors)
-	}
-
-	// Process new batches if any
-	if len(newBatches) > 0 {
-		log.Info().Int("new_batches", len(newBatches)).Msg("Processing additional batches")
-		return r.processBatches(newBatches)
-	}
-
-	return nil
+	return allAddressCacheDistances, nil
 }
 
 func (r *RouteService) cacheDistances(distances []entity.DistanceCache) error {

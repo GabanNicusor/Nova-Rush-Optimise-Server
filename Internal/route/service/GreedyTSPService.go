@@ -97,8 +97,10 @@ func (r *GreedTSP) findNearestTowardEnd(
 
 func (r *GreedTSP) precomputeDistanceCache(addresses []routeCacheModels.Address) error {
 
-	if !r.or.processAndCacheDistances(addresses) {
-		return fmt.Errorf("failed to process and cache distances")
+	_, errProcessCache := r.or.processAndCacheDistances(addresses)
+
+	if errProcessCache != nil {
+		return errProcessCache
 	}
 
 	size := len(addresses)
@@ -138,9 +140,11 @@ func (r *GreedTSP) precomputeDistanceCache(addresses []routeCacheModels.Address)
 		}(i)
 
 		if len(leftAddresses) > 0 {
-			if !r.or.processAndCacheDistances(leftAddresses) {
-				log.Error().Msg("failed to process and cache distances")
+			_, errProcessCache1 := r.or.processAndCacheDistances(addresses)
+			if errProcessCache1 != nil {
+				return errProcessCache1
 			}
+
 		}
 	}
 

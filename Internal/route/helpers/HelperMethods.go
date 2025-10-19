@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	maxBatchesCapacity = 48
+	maxBatchesCapacity = 50
 )
 
 type HelperMethods struct {
@@ -94,7 +94,6 @@ func (hm *HelperMethods) FindUnsavedDistances(addressBatch []routeCacheModels.Ad
 	for addr := range unsavedSet {
 		unsavedAddresses = append(unsavedAddresses, addr)
 	}
-	log.Info().Int("unsaved_addresses", len(unsavedAddresses)).Msg("found unsaved addresses")
 	return unsavedAddresses
 }
 

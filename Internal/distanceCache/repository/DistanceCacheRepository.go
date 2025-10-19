@@ -47,6 +47,67 @@ func (dcr *DistanceCacheRepository) SaveDistanceCacheBatch(caches []entity.Dista
 	})
 }
 
+func (dcr *DistanceCacheRepository) GetDistancesForAddresses(addresses []routeCacheModels.Address) ([]entity.DistanceCache, error) {
+	if dcr == nil || dcr.db == nil || dcr.db.Badger == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	var results []entity.DistanceCache
+	if len(addresses) < 2 {
+		return results, nil
+	}
+
+	err := dcr.db.Badger.View(func(txn *badger.Txn) error {
+		for i := 0; i < len(addresses); i++ {
+			for j := i + 1; j < len(addresses); j++ {
+				from := addresses[i]
+				to := addresses[j]
+
+				if from.AddressComplete == "" || to.AddressComplete == "" {
+					continue
+				}
+
+				key := []byte(fmt.Sprintf("distance_cache:%s:%s", from.AddressComplete, to.AddressComplete))
+				item, err := txn.Get(key)
+				if err != nil {
+					if errors.Is(err, badger.ErrKeyNotFound) {
+						continue
+					}
+					return fmt.Errorf("get failed: %w", err)
+				}
+
+				var raw []byte
+				err = item.Value(func(v []byte) error {
+					raw = make([]byte, len(v))
+					copy(raw, v)
+					return nil
+				})
+				if err != nil {
+					return fmt.Errorf("failed to read value: %w", err)
+				}
+
+				if len(raw) == 0 {
+					continue
+				}
+
+				var dc entity.DistanceCache
+				if err := json.Unmarshal(raw, &dc); err != nil {
+					return fmt.Errorf("failed to unmarshal: %w", err)
+				}
+
+				results = append(results, dc)
+			}
+		}
+		return nil
+	})
+
+	if err != nil {
+		return nil, err
+	}
+
+	return results, nil
+}
+
 func (dcr *DistanceCacheRepository) GetDistanceCache(fromAddress, toAddress routeCacheModels.Address) (entity.DistanceCache, error) {
 	if dcr == nil || dcr.db == nil || dcr.db.Badger == nil {
 		return entity.DistanceCache{}, fmt.Errorf("database not initialized")
