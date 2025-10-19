@@ -48,20 +48,6 @@ func (tsp *RouteController) SolveSTPRoute(ctx *fiber.Ctx) error {
 		})
 	}
 
-	// Validate startingAddress is in allAddresses
-	found := false
-	for _, addr := range allAddresses {
-		if addr.Latitude == startingAddress.Latitude && addr.Longitude == startingAddress.Longitude {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return ctx.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "startingAddress must be in addresses list",
-		})
-	}
-
 	route, err := tsp.solveTSP(allAddresses, startingAddress)
 	if err != nil {
 		return ctx.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -113,9 +99,8 @@ func (tsp *RouteController) solveTSP(allAddresses []routeCacheModels.Address, st
 
 	// Step 1: Generate an initial solution using the Greedy Algorithm
 	if len(allAddresses) >= 3 {
-		initialSolution, _ := tsp.g.GreedyInitialSolution(allAddresses, startingAddress)
-		refinedSolution := tsp.s.SimulateAnnealing(initialSolution)
-		return refinedSolution, nil
+		greedyCustomSolution, _ := tsp.g.GreedyInitialSolution(allAddresses, startingAddress)
+		return greedyCustomSolution, nil
 	}
 	return allAddresses, nil
 }

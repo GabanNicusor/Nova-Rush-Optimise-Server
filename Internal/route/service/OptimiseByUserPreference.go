@@ -233,46 +233,23 @@ func (oup *OptimiseByUserPreference) calculateAnchorDistance(anchorA, newStop, a
 	}, nil
 }
 
-func (oup *OptimiseByUserPreference) buildDistanceMap(distances []entity.DistanceCache) map[string]entity.DistanceCache {
-	result := make(map[string]entity.DistanceCache)
-
-	for _, dc := range distances {
-		key := fmt.Sprintf("distance_cache:%s:%s", dc.FromAddress.AddressComplete, dc.ToAddress.AddressComplete)
-		result[key] = dc
-	}
-	return result
-}
-
 func (oup *OptimiseByUserPreference) getAnchorDistance(anchorA, newStop, anchorB routeCacheModels.Address, distancesCache []entity.DistanceCache) (routeCacheModels.DistanceRatioTriplet, error) {
-	distances := oup.buildDistanceMap(distancesCache)
-	// Helper to look up distance in the map
-	getDistance := func(from, to routeCacheModels.Address) (float64, error) {
-		key1 := fmt.Sprintf("distance_cache:%s:%s", from.AddressComplete, to.AddressComplete)
-		key2 := fmt.Sprintf("distance_cache:%s:%s", to.AddressComplete, from.AddressComplete)
-
-		if dc, ok := distances[key1]; ok {
-			return dc.Distance, nil
-		}
-		if dc, ok := distances[key2]; ok {
-			return dc.Distance, nil
-		}
-		return 0, fmt.Errorf("distance not found for %s -> %s", from.AddressComplete, to.AddressComplete)
-	}
 
 	// Fetch distances from the map
-	distAB, err := getDistance(anchorA, anchorB)
+	distAB, err := oup.hm.GetDistanceFromMap(anchorA, anchorB, distancesCache)
+
 	if err != nil {
 		notFound = append(notFound, anchorA)
 		notFound = append(notFound, anchorB)
 	}
 
-	distAStop, err := getDistance(anchorA, newStop)
+	distAStop, err := oup.hm.GetDistanceFromMap(anchorA, newStop, distancesCache)
 	if err != nil {
 		notFound = append(notFound, anchorA)
 		notFound = append(notFound, newStop)
 	}
 
-	distStopB, err := getDistance(newStop, anchorB)
+	distStopB, err := oup.hm.GetDistanceFromMap(newStop, anchorB, distancesCache)
 
 	if err != nil {
 		notFound = append(notFound, newStop)

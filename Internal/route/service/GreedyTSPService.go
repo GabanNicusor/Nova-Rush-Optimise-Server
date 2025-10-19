@@ -1,9 +1,11 @@
 package service
 
 import (
+	"NovaRushOptimiseServer/Internal/distanceCache/entity"
 	"NovaRushOptimiseServer/Internal/distanceCache/repository"
+	"NovaRushOptimiseServer/Internal/enums"
+	"NovaRushOptimiseServer/Internal/route/helpers"
 	"NovaRushOptimiseServer/Internal/routeCacheModels"
-	"fmt"
 	"math"
 	"sync"
 
@@ -13,15 +15,19 @@ import (
 type GreedTSP struct {
 	or  *RouteService
 	ors *ORSService
+	hm  *helpers.HelperMethods
 	rp  *repository.DistanceCacheRepository
+	oup *OptimiseByUserPreference
 	mu  sync.RWMutex
 }
 
-func NewGreedTSP(db *repository.DistanceCacheRepository, or *RouteService, ors *ORSService) *GreedTSP {
+func NewGreedTSP(db *repository.DistanceCacheRepository, or *RouteService, ors *ORSService, hm *helpers.HelperMethods, oup *OptimiseByUserPreference) *GreedTSP {
 	return &GreedTSP{
 		rp:  db,
 		or:  or,
 		ors: ors,
+		hm:  hm,
+		oup: oup,
 	}
 }
 
@@ -35,68 +41,122 @@ func (r *GreedTSP) GreedyInitialSolution(addresses []routeCacheModels.Address, s
 		return []routeCacheModels.Address{}, err
 	}
 
-	var tour []routeCacheModels.Address
-	unvisited := make(map[routeCacheModels.Address]struct{})
-	for _, addr := range addresses {
-		unvisited[addr] = struct{}{}
-	}
-	delete(unvisited, startingAddress)
-
-	current := startingAddress
-	tour = append(tour, current)
-
-	// Visit all except the end address
-	for len(unvisited) > 0 {
-		nearest, err := r.findNearestTowardEnd(current, unvisited)
-		if err != nil {
-			return nil, err
-		}
-		tour = append(tour, nearest)
-		delete(unvisited, nearest)
-		current = nearest
+	distanceCacheMap, errGetDistCache := r.rp.GetDistancesForAddresses(addresses)
+	if errGetDistCache != nil {
+		return []routeCacheModels.Address{}, errGetDistCache
 	}
 
-	// Finally, go to the selected end address
-	return tour, nil
+	finalRoute, leftAddresses, errOptimise := r.findNearestTowardEnd(startingAddress, addresses, distanceCacheMap)
+
+	if errOptimise != nil {
+		return []routeCacheModels.Address{}, errOptimise
+	}
+	if len(leftAddresses) > 0 {
+		return r.oup.OptimiseRouteByUserPreference(enums.Nearest, finalRoute, leftAddresses), nil
+	}
+
+	final := r.hm.RemoveDuplicates(finalRoute)
+	return final, nil
 }
 
 func (r *GreedTSP) findNearestTowardEnd(
-	current routeCacheModels.Address,
-	unvisited map[routeCacheModels.Address]struct{},
-) (routeCacheModels.Address, error) {
-	if len(unvisited) == 0 {
-		return routeCacheModels.Address{}, fmt.Errorf("no unvisited addresses")
+	startAddress routeCacheModels.Address,
+	baseRoute []routeCacheModels.Address,
+	distanceCache []entity.DistanceCache,
+) ([]routeCacheModels.Address, []routeCacheModels.Address, error) {
+
+	if len(baseRoute) == 0 {
+		return []routeCacheModels.Address{}, []routeCacheModels.Address{}, nil
 	}
 
-	var best routeCacheModels.Address
-	minScore := math.MaxFloat64
+	nearestAddress, err := r.findNearestFirstAddress(startAddress, baseRoute, distanceCache)
+	if err != nil {
+		return []routeCacheModels.Address{}, []routeCacheModels.Address{}, err
+	}
 
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	// Build route: nearest first, then others (your idea)
+	var route []routeCacheModels.Address
 
-	for addr := range unvisited {
-		distCur, err1 := r.rp.GetDistanceCache(current, addr)
-
-		if err1 != nil {
-			continue
-		}
-
-		// Weighted combination
-		score := distCur.Distance
-		if score < minScore {
-			minScore = score
-			best = addr
+	route = append(route, nearestAddress)
+	for _, addr := range baseRoute {
+		if addr != nearestAddress {
+			route = append(route, addr)
 		}
 	}
 
-	if minScore == math.MaxFloat64 {
-		return routeCacheModels.Address{}, fmt.Errorf("no valid distances")
+	// Track which addresses have been added to finalRoute to avoid duplicates
+	added := make(map[routeCacheModels.Address]bool)
+	var finalRoute []routeCacheModels.Address
+	var uncachedAddress []routeCacheModels.Address
+
+	// Start with the first address
+	finalRoute = append(finalRoute, nearestAddress)
+	added[nearestAddress] = true
+
+	// For each position in the initial route order, pick the nearest *not yet added* address
+	for i := 0; i < len(route) && len(finalRoute) < len(baseRoute); i++ {
+		current := route[i]
+
+		var bestNext routeCacheModels.Address
+		var minDist = math.MaxFloat64
+		var found bool
+
+		// Look for the nearest address to `current` that hasn't been added yet
+		for j := 0; j < len(route); j++ {
+			candidate := route[j]
+			if added[candidate] {
+				continue
+			}
+
+			dist, errGetDist := r.hm.GetDistanceFromMap(current, candidate, distanceCache)
+			if errGetDist != nil {
+				uncachedAddress = append(uncachedAddress, candidate)
+				continue
+			}
+
+			if dist < minDist {
+				minDist = dist
+				bestNext = candidate
+				found = true
+			}
+		}
+
+		if found {
+			finalRoute = append(finalRoute, bestNext)
+			added[bestNext] = true
+		}
 	}
-	return best, nil
+
+	if len(finalRoute) < len(baseRoute) {
+		for _, addr := range route {
+			if !added[addr] {
+				finalRoute = append(finalRoute, addr)
+				added[addr] = true
+			}
+		}
+	}
+
+	// Deduplicate uncached addresses
+	seen := make(map[routeCacheModels.Address]bool)
+	var uniqueUncached []routeCacheModels.Address
+	for _, addr := range uncachedAddress {
+		if !seen[addr] {
+			seen[addr] = true
+			uniqueUncached = append(uniqueUncached, addr)
+		}
+	}
+
+	if len(uniqueUncached) > 0 {
+		errCache := r.precomputeDistanceCache(uniqueUncached)
+		if errCache != nil {
+			return []routeCacheModels.Address{}, uniqueUncached, errCache
+		}
+	}
+
+	return finalRoute, uniqueUncached, nil
 }
 
 func (r *GreedTSP) precomputeDistanceCache(addresses []routeCacheModels.Address) error {
-
 	_, errProcessCache := r.or.processAndCacheDistances(addresses)
 
 	if errProcessCache != nil {
@@ -153,27 +213,38 @@ func (r *GreedTSP) precomputeDistanceCache(addresses []routeCacheModels.Address)
 	return nil
 }
 
-func (r *GreedTSP) findNearest(current routeCacheModels.Address, unvisited map[routeCacheModels.Address]struct{}) (routeCacheModels.Address, error) {
-	if len(unvisited) == 0 {
-		return routeCacheModels.Address{}, fmt.Errorf("no unvisited addresses")
+func (r *GreedTSP) findNearestFirstAddress(startAddress routeCacheModels.Address, baseRoute []routeCacheModels.Address, distancesCache []entity.DistanceCache) (routeCacheModels.Address, error) {
+	nearest := routeCacheModels.RatioResult{
+		Address: startAddress,
+		Ratio:   float64(1<<63 - 1),
 	}
 
-	closestAddr := routeCacheModels.Address{}
-	minDistance := float64(1<<63 - 1) // Equivalent to Double.MAX_VALUE
+	var leftNotCachedAddress []routeCacheModels.Address
 
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	getNearest := func(baseRoute []routeCacheModels.Address) {
+		for _, addr := range baseRoute {
+			dist, errGetDist := r.hm.GetDistanceFromMap(startAddress, addr, distancesCache)
+			if errGetDist != nil {
+				leftNotCachedAddress = append(leftNotCachedAddress, addr)
+			}
 
-	for addr := range unvisited {
-		distance, _ := r.rp.GetDistanceCache(current, addr)
-		if distance.Distance < minDistance {
-			minDistance = distance.Distance
-			closestAddr = addr
+			if dist < nearest.Ratio {
+				nearest.Address = addr
+				nearest.Ratio = dist
+			}
 		}
 	}
 
-	if minDistance == float64(1<<63-1) {
-		return routeCacheModels.Address{}, fmt.Errorf("no valid distance found")
+	getNearest(baseRoute)
+
+	if len(leftNotCachedAddress) > 0 {
+		_, errPrecompute := r.or.processAndCacheDistances(leftNotCachedAddress)
+
+		if errPrecompute != nil {
+			return routeCacheModels.Address{}, errPrecompute
+		}
+		getNearest(leftNotCachedAddress)
+		leftNotCachedAddress = nil
 	}
-	return closestAddr, nil
+	return nearest.Address, nil
 }

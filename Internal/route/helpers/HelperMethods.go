@@ -6,7 +6,6 @@ import (
 	"NovaRushOptimiseServer/Internal/routeCacheModels"
 	"fmt"
 	"math"
-	"sort"
 
 	"github.com/rs/zerolog/log"
 )
@@ -67,7 +66,6 @@ func (hm *HelperMethods) FlushCacheBatch(batch []entity.DistanceCache) error {
 }
 
 func (hm *HelperMethods) FindUnsavedDistances(addressBatch []routeCacheModels.Address) []routeCacheModels.Address {
-
 	unsavedSet := make(map[routeCacheModels.Address]bool)
 
 	for i := 0; i < len(addressBatch); i++ {
@@ -97,45 +95,6 @@ func (hm *HelperMethods) FindUnsavedDistances(addressBatch []routeCacheModels.Ad
 	return unsavedAddresses
 }
 
-func (hm *HelperMethods) CalculateEuclideanDistance(a, b routeCacheModels.Address) float64 {
-	const EarthRadius = 6371.0 // km
-
-	lat1 := a.Latitude * math.Pi / 180
-	lon1 := a.Longitude * math.Pi / 180
-	lat2 := b.Latitude * math.Pi / 180
-	lon2 := b.Longitude * math.Pi / 180
-
-	dLat := lat2 - lat1
-	dLon := lon2 - lon1
-
-	// Haversine formula
-	sinLat := math.Sin(dLat / 2)
-	sinLon := math.Sin(dLon / 2)
-	h := sinLat*sinLat + math.Cos(lat1)*math.Cos(lat2)*sinLon*sinLon
-	dist := 2 * EarthRadius * math.Asin(math.Sqrt(h))
-
-	// Round to 2 decimal places
-	return math.Round(dist*100) / 100
-}
-
-func (hm *HelperMethods) CalculateAddressPercentBetweenRoutes(baseRoute, newRoute []routeCacheModels.Address) int {
-
-	m := make(map[routeCacheModels.Address]bool)
-
-	for _, item := range baseRoute {
-		m[item] = true
-	}
-
-	addressFound := 0
-	for _, item := range newRoute {
-		if m[item] {
-			addressFound++
-		}
-	}
-
-	return addressFound
-}
-
 func (hm *HelperMethods) RemoveDuplicatesFromNewRoute(baseRoute, newRoute []routeCacheModels.Address) []routeCacheModels.Address {
 	// Mark all baseRoute addresses as "to be excluded"
 	seen := make(map[routeCacheModels.Address]bool)
@@ -154,17 +113,31 @@ func (hm *HelperMethods) RemoveDuplicatesFromNewRoute(baseRoute, newRoute []rout
 	return filtered
 }
 
-func (hm *HelperMethods) OrganiseStopsByDistance(stops []routeCacheModels.RatioResult) []routeCacheModels.Address {
-	// Sort stops by Ratio ascending
-	sort.Slice(stops, func(i, j int) bool {
-		return stops[i].Ratio < stops[j].Ratio
-	})
+func (hm *HelperMethods) BuildDistanceMap(distances []entity.DistanceCache) map[string]entity.DistanceCache {
+	result := make(map[string]entity.DistanceCache)
 
-	// Extract addresses
-	result := make([]routeCacheModels.Address, len(stops))
-	for i, r := range stops {
-		result[i] = r.Address
+	for _, dc := range distances {
+		key := fmt.Sprintf("distance_cache:%s:%s", dc.FromAddress.AddressComplete, dc.ToAddress.AddressComplete)
+		result[key] = dc
+	}
+	return result
+}
+
+func (hm *HelperMethods) GetDistanceFromMap(anchorA, anchorB routeCacheModels.Address, distancesCache []entity.DistanceCache) (float64, error) {
+	distances := hm.BuildDistanceMap(distancesCache)
+	// Helper to look up distance in the map
+	getDistance := func(from, to routeCacheModels.Address) (float64, error) {
+		key1 := fmt.Sprintf("distance_cache:%s:%s", from.AddressComplete, to.AddressComplete)
+		key2 := fmt.Sprintf("distance_cache:%s:%s", to.AddressComplete, from.AddressComplete)
+
+		if dc, ok := distances[key1]; ok {
+			return dc.Distance, nil
+		}
+		if dc, ok := distances[key2]; ok {
+			return dc.Distance, nil
+		}
+		return 0, fmt.Errorf("distance not found for %s -> %s", from.AddressComplete, to.AddressComplete)
 	}
 
-	return result
+	return getDistance(anchorA, anchorB)
 }
