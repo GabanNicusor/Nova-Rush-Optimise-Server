@@ -41,10 +41,8 @@ func (oup *OptimiseByUserPreference) OptimiseRouteByUserPreference(optimiseType 
 
 	// Remove exact duplicates within newRoute
 	cleanNew := oup.hm.RemoveDuplicates(newCopy)
-
 	// Filter out baseRoute addresses from newRoute (by coordinates, tolerant to float rounding)
 	cleanNew = oup.hm.RemoveDuplicatesFromNewRoute(baseCopy, cleanNew)
-
 	finalRoute, err := oup.optimiseStrict(optimiseType, baseCopy, cleanNew)
 
 	if err != nil {
@@ -56,7 +54,6 @@ func (oup *OptimiseByUserPreference) OptimiseRouteByUserPreference(optimiseType 
 func (oup *OptimiseByUserPreference) optimiseStrict(optimiseType enums.OptimiseType, baseRoute, newRoute []routeCacheModels.Address) ([]routeCacheModels.Address, error) {
 	finalRoute := make([]routeCacheModels.Address, 0, len(baseRoute)+len(newRoute))
 	inserted := make(map[string]bool) // tracks inserted addresses
-
 	toKey := func(a routeCacheModels.Address) string {
 		return fmt.Sprintf("%.6f,%.6f", a.Latitude, a.Longitude)
 	}
@@ -81,9 +78,15 @@ func (oup *OptimiseByUserPreference) optimiseStrict(optimiseType enums.OptimiseT
 		distancesMap = append(distancesMap, res...)
 	}
 
-	for i := 0; i < len(baseRoute); i++ {
+	insertedFinalRoute := make(map[string]bool) // tracks inserted addresses
+
+	for i := 1; i < len(baseRoute); i++ {
 		current := baseRoute[i]
-		finalRoute = append(finalRoute, current)
+		key := toKey(current)
+
+		if !insertedFinalRoute[key] {
+			finalRoute = append(finalRoute, current)
+		}
 
 		if i+1 >= len(baseRoute) {
 			break
@@ -116,12 +119,10 @@ func (oup *OptimiseByUserPreference) optimiseStrict(optimiseType enums.OptimiseT
 
 				if optimiseType == enums.Shortest {
 					ratioRes, err := oup.calculateAnchorDistance(current, j.addr, next, distancesMap)
-
 					if err != nil {
 						log.Err(err)
 					}
-
-					if err == nil && ratioRes.Ratio <= 1.4 {
+					if err == nil && ratioRes.Ratio < 1.40 {
 						resultsChan <- result{res: ratioRes, ok: true}
 					} else {
 						resultsChan <- result{ok: false}
@@ -165,10 +166,15 @@ func (oup *OptimiseByUserPreference) optimiseStrict(optimiseType enums.OptimiseT
 		// Collect results
 		inBetween := make([]routeCacheModels.RatioResult, 0)
 		removeKeys := make(map[string]bool)
+
 		for r := range resultsChan {
 			if r.ok {
+				key := toKey(r.res.Address)
+				if inserted[key] { // already used in previous segments or earlier in this one
+					continue
+				}
+				removeKeys[key] = true
 				inBetween = append(inBetween, r.res)
-				removeKeys[toKey(r.res.Address)] = true
 			}
 		}
 
@@ -177,12 +183,49 @@ func (oup *OptimiseByUserPreference) optimiseStrict(optimiseType enums.OptimiseT
 			return inBetween[i].Ratio < inBetween[j].Ratio
 		})
 
+		isBeforeAnchorA := make([]routeCacheModels.Address, 0)
+		isAfterAnchorB := make([]routeCacheModels.Address, 0)
+
 		// Add to final route and mark as inserted
 		for _, r := range inBetween {
-			finalRoute = append(finalRoute, r.Address)
+			if i <= len(baseRoute)-3 {
+				checkTriangle, err := oup.hm.CalculateTriangleAriaIfNewAddressIsNear(baseRoute[i-1], baseRoute[i+1], baseRoute[i], r.Address)
+				if err != nil {
+					log.Err(err)
+				}
+
+				if checkTriangle {
+					distAB, _ := oup.hm.CalculateDistancesBetweenTwoAddresses(current, baseRoute[i+1])
+					distAP, _ := oup.hm.CalculateDistancesBetweenTwoAddresses(current, r.Address)
+					distBP, _ := oup.hm.CalculateDistancesBetweenTwoAddresses(baseRoute[i+1], r.Address)
+
+					if oup.hm.IsNewAddressBeforeFirstStop(distAB, distAP, distBP) {
+						isBeforeAnchorA = append(isBeforeAnchorA, r.Address)
+					} else {
+						isAfterAnchorB = append(isAfterAnchorB, r.Address)
+					}
+				} else {
+					finalRoute = append(finalRoute, r.Address)
+				}
+
+			}
 			inserted[toKey(r.Address)] = true
 		}
 
+		log.Info().Msg("passed by CalculateDistances triangle")
+		for _, a := range isBeforeAnchorA {
+			lastIdx := len(finalRoute) - 1
+			finalRoute = append(finalRoute[:lastIdx], append([]routeCacheModels.Address{a}, finalRoute[lastIdx:]...)...)
+		}
+
+		if len(isAfterAnchorB) > 0 && i < len(baseRoute)-1 {
+			finalRoute = append(finalRoute, next)
+			insertedFinalRoute[toKey(next)] = true
+
+			for _, a := range isAfterAnchorB {
+				finalRoute = append(finalRoute, a)
+			}
+		}
 		// Filter newRoute to remove used ones
 		filtered := newRoute[:0]
 		for _, addr := range newRoute {
@@ -206,6 +249,7 @@ func (oup *OptimiseByUserPreference) optimiseStrict(optimiseType enums.OptimiseT
 // ---------------------------- HELPER METHODS ----------------------------
 func (oup *OptimiseByUserPreference) findNearestAddress(anchorA, newStop, anchorB routeCacheModels.Address, distanceCache []entity.DistanceCache) (routeCacheModels.RatioResult, error) {
 	distanceRatioTriplet, err := oup.getAnchorDistance(anchorA, newStop, anchorB, distanceCache)
+
 	if err != nil {
 		return routeCacheModels.RatioResult{}, err
 	}

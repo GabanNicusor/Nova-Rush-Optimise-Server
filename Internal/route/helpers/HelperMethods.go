@@ -4,6 +4,7 @@ import (
 	"NovaRushOptimiseServer/Internal/distanceCache/entity"
 	"NovaRushOptimiseServer/Internal/distanceCache/repository"
 	"NovaRushOptimiseServer/Internal/routeCacheModels"
+	"errors"
 	"fmt"
 	"math"
 
@@ -140,4 +141,76 @@ func (hm *HelperMethods) GetDistanceFromMap(anchorA, anchorB routeCacheModels.Ad
 	}
 
 	return getDistance(anchorA, anchorB)
+}
+
+func (hm *HelperMethods) CalculateTriangleAriaIfNewAddressIsNear(anchorA, anchorB, anchorC, newAddress routeCacheModels.Address) (bool, error) {
+	//First Triangle
+	var distAB, _ = hm.CalculateDistancesBetweenTwoAddresses(anchorA, anchorB)
+	var distAC, _ = hm.CalculateDistancesBetweenTwoAddresses(anchorA, anchorC)
+	var distCB, _ = hm.CalculateDistancesBetweenTwoAddresses(anchorB, anchorC)
+	//For Three Triangle
+	var distNA, _ = hm.CalculateDistancesBetweenTwoAddresses(newAddress, anchorA)
+	var distNB, _ = hm.CalculateDistancesBetweenTwoAddresses(newAddress, anchorB)
+	var distNC, _ = hm.CalculateDistancesBetweenTwoAddresses(newAddress, anchorC)
+
+	var ariaFirst, _ = hm.CalculateTriangleArea(distAB, distAC, distCB)
+	var firstNewTriangle, _ = hm.CalculateTriangleArea(distNA, distAB, distNB)  // PAB
+	var secondNewTriangle, _ = hm.CalculateTriangleArea(distNB, distCB, distNC) // PBC
+	var thirdNewTriangle, _ = hm.CalculateTriangleArea(distNC, distAC, distNA)  // PCA
+
+	var areaSum = firstNewTriangle + secondNewTriangle + thirdNewTriangle
+
+	var tolerance = ariaFirst * 1e-6
+
+	diff := math.Abs(areaSum - ariaFirst)
+
+	if diff < tolerance {
+		return false, nil
+	}
+
+	return true, nil
+}
+
+func (hm *HelperMethods) CalculateTriangleArea(
+	a, b, c float64,
+) (float64, error) {
+
+	// Validate triangle
+	if a <= 0 || b <= 0 || c <= 0 {
+		return 0, errors.New("invalid side length")
+	}
+	if a+b <= c || a+c <= b || b+c <= a {
+		return 0, errors.New("triangle inequality violated")
+	}
+
+	s := (a + b + c) / 2
+
+	area := math.Sqrt(
+		s * (s - a) * (s - b) * (s - c),
+	)
+
+	return area, nil
+}
+
+func (hm *HelperMethods) CalculateDistancesBetweenTwoAddresses(from, to routeCacheModels.Address) (float64, error) {
+	const R = 6371000.0
+
+	phi1 := from.Latitude * math.Pi / 180
+	phi2 := to.Latitude * math.Pi / 180
+
+	dPhi := (to.Latitude - from.Latitude) * math.Pi / 180
+	dLambda := (to.Longitude - from.Longitude) * math.Pi / 180
+
+	a := math.Sin(dPhi/2)*math.Sin(dPhi/2) +
+		math.Cos(phi1)*math.Cos(phi2)*
+			math.Sin(dLambda/2)*math.Sin(dLambda/2)
+
+	c := 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
+
+	return R * c, nil
+}
+
+func (hm *HelperMethods) IsNewAddressBeforeFirstStop(dAB, dAP, dBP float64) bool {
+	cosTheta := (dAB*dAB + dAP*dAP - dBP*dBP) / (2 * dAB * dAP)
+	return cosTheta < 0
 }

@@ -6,6 +6,7 @@ import (
 	"NovaRushOptimiseServer/Internal/routeCacheModels"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/rs/zerolog/log"
 )
 
 type RouteController struct {
@@ -62,7 +63,7 @@ func (tsp *RouteController) SolveSTPRoute(ctx *fiber.Ctx) error {
 
 func (tsp *RouteController) SolveRouteByUserPreference(ctx *fiber.Ctx) error {
 	type Request struct {
-		BaseAddresses []routeCacheModels.Address `json:"base_addresses"`
+		BaseAddresses []routeCacheModels.Address `json:"addresses"`
 		NewRoute      []routeCacheModels.Address `json:"new_route"`
 		OptimiseType  enums.OptimiseType         `json:"optimise_type"`
 	}
@@ -76,14 +77,13 @@ func (tsp *RouteController) SolveRouteByUserPreference(ctx *fiber.Ctx) error {
 	baseAddresses := req.BaseAddresses
 	newRoute := req.NewRoute
 	optimiseType := req.OptimiseType
-
 	if len(baseAddresses) == 0 {
 		return ctx.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "BaseAddresses list cannot be empty",
 		})
 	}
-
 	route, err := tsp.solveByPreference(optimiseType, baseAddresses, newRoute)
+	log.Info().Interface("route", route).Msg("Route")
 	if err != nil {
 		return ctx.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to optimise route by user preference: " + err.Error(),
@@ -96,7 +96,6 @@ func (tsp *RouteController) SolveRouteByUserPreference(ctx *fiber.Ctx) error {
 }
 
 func (tsp *RouteController) solveTSP(allAddresses []routeCacheModels.Address, startingAddress routeCacheModels.Address) ([]routeCacheModels.Address, error) {
-
 	// Step 1: Generate an initial solution using the Greedy Algorithm
 	if len(allAddresses) >= 3 {
 		greedyCustomSolution, _ := tsp.g.GreedyInitialSolution(allAddresses, startingAddress)
@@ -106,6 +105,5 @@ func (tsp *RouteController) solveTSP(allAddresses []routeCacheModels.Address, st
 }
 
 func (tsp *RouteController) solveByPreference(optimiseType enums.OptimiseType, baseAddresses, newRoute []routeCacheModels.Address) ([]routeCacheModels.Address, error) {
-
 	return tsp.oup.OptimiseRouteByUserPreference(optimiseType, baseAddresses, newRoute), nil
 }
