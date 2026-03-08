@@ -6,7 +6,6 @@ import (
 	"NovaRushOptimiseServer/Internal/routeCacheModels"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/rs/zerolog/log"
 )
 
 type RouteController struct {
@@ -83,7 +82,6 @@ func (tsp *RouteController) SolveRouteByUserPreference(ctx *fiber.Ctx) error {
 		})
 	}
 	route, err := tsp.solveByPreference(optimiseType, baseAddresses, newRoute)
-	log.Info().Interface("route", route).Msg("Route")
 	if err != nil {
 		return ctx.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to optimise route by user preference: " + err.Error(),
