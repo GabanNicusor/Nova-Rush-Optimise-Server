@@ -1,1 +1,37 @@
+# --- Date specifice proiectului tău ---
+# Ignoră folderul unde BadgerDB își ține baza de date
 data/
+*.vlog
+*.mem
+
+# --- Java & Micronaut ---
+*.class
+*.log
+*.ctxt
+*.jar
+*.war
+*.ear
+*.zip
+*.tar.gz
+*.rar
+
+# --- Build Tools (Maven/Gradle) ---
+target/
+build/
+.gradle/
+bin/
+out/
+
+# --- IDE-uri (IntelliJ, Eclipse, VS Code) ---
+.idea/
+*.iml
+*.iws
+.project
+.settings/
+.classpath
+.factorypath
+.vscode/
+
+# --- Sistem de operare ---
+.DS_Store
+Thumbs.db
