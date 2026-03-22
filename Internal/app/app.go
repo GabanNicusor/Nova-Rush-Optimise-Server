@@ -25,7 +25,7 @@ func NewApp(db *db.DB) *App {
 	greedyTSP := service.NewGreedTSP(distanceRepo, openRoute, ors, helperMethod, userPreference)
 	simAnnealing := service.NewSimulateAnnealingService(distanceRepo, openRoute)
 
-	// --- Controller layer ---
+	// --- Controller layer ----
 	routeController := controller.NewRouteController(greedyTSP, simAnnealing, openRoute, userPreference)
 
 	return &App{
